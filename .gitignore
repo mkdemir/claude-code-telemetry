@@ -1,0 +1,12 @@
+# Demo: downloaded OpenTelemetry Collector binary (see demo.sh setup)
+/bin/
+
+# Demo output: OTLP JSON, syslog records and PID files (may contain prompt text)
+/collector/out/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# OS
+.DS_Store

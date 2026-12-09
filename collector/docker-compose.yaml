@@ -1,0 +1,11 @@
+# The image runs as UID 10001. Create ./out first and make it writable for that user:
+#   mkdir -p collector/out && sudo chown 10001 collector/out
+services:
+  otelcol:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otelcol-config.yaml:/etc/otelcol/config.yaml:ro
+      - ./out:/var/log/claude-code
+    ports: ["4317:4317", "4318:4318"]
+    restart: unless-stopped

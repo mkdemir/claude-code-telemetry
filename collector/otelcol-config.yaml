@@ -1,0 +1,105 @@
+# OpenTelemetry Collector (contrib) - Claude Code telemetry -> SIEM
+# Production template. Enable one or more SIEM exporters below.
+
+receivers:
+  # Listens on all interfaces without TLS or authentication. In production, enable TLS
+  # and an authenticator, e.g. for each protocol:
+  #   tls: { cert_file: /etc/otelcol/server.crt, key_file: /etc/otelcol/server.key }
+  #   auth: { authenticator: bearertokenauth }
+  # with `extensions: { bearertokenauth: { token: ${env:OTLP_TOKEN} } }` and
+  # `service.extensions: [bearertokenauth]`.
+  otlp:
+    protocols:
+      grpc: { endpoint: 0.0.0.0:4317 }
+      http: { endpoint: 0.0.0.0:4318 }
+
+processors:
+  memory_limiter: { check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20 }
+  batch: { timeout: 5s, send_batch_size: 512 }
+
+  resource/siem:
+    attributes:
+      - { key: log.source, value: claude-code, action: upsert }
+
+  # user.email is forwarded in plain text so analysts can attribute activity to a user.
+  # Optional data minimisation: uncomment this processor, keep the actions you need and
+  # add `attributes/pii` to the pipelines below (after resource/siem).
+  # Note: `hash` is unsalted SHA-256, so a known or guessed email can be matched to
+  # its hash. Use `delete` when real anonymisation is needed.
+  # attributes/pii:
+  #   actions:
+  #     - { key: user.email, action: hash }
+  #     - { key: prompt, action: delete }
+  #     - { key: prompt_text, action: delete }
+  #     - { key: response, action: delete }
+  #     - { key: tool_input, action: delete }
+  #     - { key: tool_parameters, action: delete }
+
+  # The syslog exporter reads RFC5424 fields from log attributes:
+  # serialise all attributes as the JSON message and set appname/msg_id.
+  transform/syslog:
+    error_mode: ignore
+    log_statements:
+      - merge_maps(log.attributes, resource.attributes, "insert")
+      - set(log.attributes["message"], String(log.attributes))
+      - set(log.attributes["appname"], "claude-code")
+      - set(log.attributes["msg_id"], log.attributes["event.name"])
+      - set(log.attributes["priority"], 110)
+
+exporters:
+  file/logs:
+    path: /var/log/claude-code/otel-logs.jsonl
+    format: json
+    # Keep appending across restarts. Rotation is handled outside the Collector
+    # (see collector/logrotate.conf), because append and rotation cannot be
+    # combined in the file exporter.
+    append: true
+
+  file/metrics:
+    path: /var/log/claude-code/otel-metrics.jsonl
+    format: json
+    append: true
+
+  syslog:
+    endpoint: siem.example.local
+    port: 6514
+    network: tcp
+    protocol: rfc5424
+    # tls: { ca_file: /etc/otelcol/ca.pem }
+
+  # HTTP event collector
+  # splunk_hec:
+  #   token: ${env:HEC_TOKEN}
+  #   endpoint: https://siem.example.local:8088/services/collector
+
+  # Search / analytics backend
+  # elasticsearch:
+  #   endpoints: [https://siem.example.local:9200]
+  #   logs_index: claude-code-logs
+  #   api_key: ${env:ES_API_KEY}
+
+  # Any OTLP-capable backend
+  # otlphttp:
+  #   endpoint: https://siem.example.local:4318
+
+  # Metrics cannot use the syslog exporter. For an OTLP-capable SIEM:
+  # otlphttp/metrics:
+  #   endpoint: https://siem.example.local:4318
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/siem, batch]
+      exporters: [file/logs]
+    logs/syslog:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/siem, transform/syslog, batch]
+      exporters: [syslog]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [file/metrics]
+      # The syslog exporter does not support metrics. To send them to an
+      # OTLP-capable SIEM, uncomment otlphttp/metrics above and use:
+      # exporters: [file/metrics, otlphttp/metrics]

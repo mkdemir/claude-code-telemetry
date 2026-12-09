@@ -1,0 +1,52 @@
+# Local demo: writes OTLP/JSON to ./collector/out and sends syslog to tools/syslog_listener.py
+# Run from the repository root.
+
+receivers:
+  otlp:
+    protocols:
+      grpc: { endpoint: 127.0.0.1:4317 }
+      http: { endpoint: 127.0.0.1:4318 }
+
+processors:
+  batch: { timeout: 1s }
+  resource/siem:
+    attributes:
+      - { key: log.source, value: claude-code, action: upsert }
+  transform/syslog:
+    error_mode: ignore
+    log_statements:
+      - merge_maps(log.attributes, resource.attributes, "insert")
+      - set(log.attributes["message"], String(log.attributes))
+      - set(log.attributes["appname"], "claude-code")
+      - set(log.attributes["msg_id"], log.attributes["event.name"])
+      - set(log.attributes["priority"], 110)
+
+exporters:
+  debug: { verbosity: basic }
+  file/logs:
+    path: ./collector/out/otel-logs.jsonl
+    format: json
+  file/metrics:
+    path: ./collector/out/otel-metrics.jsonl
+    format: json
+  syslog:
+    endpoint: 127.0.0.1
+    port: 5514
+    network: tcp
+    protocol: rfc5424
+    tls: { insecure: true }
+
+service:
+  pipelines:
+    logs:
+      receivers: [otlp]
+      processors: [resource/siem, batch]
+      exporters: [debug, file/logs]
+    logs/syslog:
+      receivers: [otlp]
+      processors: [resource/siem, transform/syslog, batch]
+      exporters: [syslog]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [file/metrics]
