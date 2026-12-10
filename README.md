@@ -72,7 +72,7 @@ claude -p "Run 'uname -s' and reply in one word." --allowedTools "Bash(uname:*)"
 
 ## Toplanan veriler
 
-Her olay şu bağlam alanlarını taşır: `session.id`, `prompt.id`, `user.id`, `user.email`, `user.account_uuid`, `organization.id`, `terminal.type` ve `event.timestamp`. `prompt.id` alanı, aynı prompt'tan doğan tüm olayları birbirine bağlar. `OTEL_RESOURCE_ATTRIBUTES` ile kurumsal etiketler eklenebilir.
+Her olayda `session.id`, `user.id`, `event.timestamp` ve `event.sequence` bulunur. Claude hesabıyla oturumda `user.email`, `user.account_uuid` ve `organization.id` de gelir; `terminal.type` algılanabildiğinde eklenir. Doğrudan API anahtarı veya bulut sağlayıcı kullanımında yalnızca `user.id` ve `session.id` bulunur. `prompt.id`, bir prompt işlenirken üretilen olayları birbirine bağlar; `auth`, `plugin_loaded`, `mcp_server_connection` gibi prompt öncesi olaylarda bulunmayabilir. `OTEL_RESOURCE_ATTRIBUTES` ile kurumsal etiketler eklenebilir.
 
 | Olay | İçerik |
 |---|---|
@@ -81,7 +81,7 @@ Her olay şu bağlam alanlarını taşır: `session.id`, `prompt.id`, `user.id`,
 | `tool_decision` | Araç adı, `accept`/`reject`, karar kaynağı, izin modu |
 | `tool_result` | Başarı, süre, hata türü; `OTEL_LOG_TOOL_DETAILS=1` ise tam komut ve parametreler |
 | `api_request`, `api_error` | Model, token sayıları, maliyet, süre, HTTP durumu |
-| `permission_mode_changed`, `mcp_server_connection`, `auth`, `plugin_loaded`, `hook_execution_*` | Güvenlik ve uyum bağlamı |
+| `permission_mode_changed`, `mcp_server_connection`, `auth`, `plugin_loaded`, `hook_execution_start/complete` | Güvenlik ve uyum bağlamı |
 
 Metrikler: `claude_code.session.count`, `claude_code.token.usage`, `claude_code.cost.usage`, `claude_code.lines_of_code.count`, `claude_code.commit.count`, `claude_code.pull_request.count`, `claude_code.code_edit_tool.decision`, `claude_code.active_time.total`.
 
@@ -94,9 +94,9 @@ Tüm alanlar ve olaylar için resmi dokümantasyona bakın: [Monitoring](https:/
 ## Üretim dağıtımı
 
 1. **Collector:** `collector/otelcol-config.yaml` dosyasında SIEM hedefini yapılandırın. Ardından Collector'ı çalıştırın; tek düğüm için `docker compose -f collector/docker-compose.yaml up -d` yeterlidir. Bu komut tek bir container başlattığı için yüksek erişilebilirlik sağlamaz; HA gerekiyorsa aynı yapılandırmayla birden fazla Collector replikasını (ör. Kubernetes Deployment/StatefulSet veya birden çok host) bir yük dengeleyici arkasında çalıştırın. Container UID 10001 ile çalışır; bu yüzden `collector/out` dizinini önceden oluşturup bu kullanıcı için yazılabilir yapın. `file/logs` ve `file/metrics` çıktıları yeniden başlatmalarda korunması için `append: true` kullanır; döndürme Collector dışında, `collector/logrotate.conf` örneğindeki gibi `copytruncate` ile yapılmalıdır. Syslog exporter metrik taşımadığı için metrikleri SIEM'e göndermek üzere `otlphttp/metrics` gibi OTLP destekli bir exporter'ı metrics pipeline'ına ekleyin. Şablondaki OTLP alıcılarında TLS ve kimlik doğrulama yoktur; dışarıya açmadan önce ikisini de etkinleştirin (config içindeki yoruma bakın).
-2. **İstemci:** `client/managed-settings.json` dosyasındaki endpoint'i güncelleyin ve dosyayı MDM veya GPO ile dağıtın (Linux için `/etc/claude-code/managed-settings.json`). Managed settings kullanıcı tarafından değiştirilemez, proje içindeki ayar dosyaları da telemetri hedefini değiştiremez.
+2. **İstemci:** `client/managed-settings.json` dosyasındaki endpoint'i güncelleyin ve dosyayı MDM veya GPO ile dağıtın (Linux için `/etc/claude-code/managed-settings.json`). Managed settings kullanıcı tarafından değiştirilemez, proje içindeki ayar dosyaları da OTLP hedefini değiştiremez. Ancak exporter seçicileri managed settings'te sabitlenmemişse bir proje `OTEL_LOGS_EXPORTER=none` gibi bir değerle sinyali kapatabilir; seçicileri de managed settings'te sabitleyin.
 3. **Kimlik doğrulama:** Statik başlık için `OTEL_EXPORTER_OTLP_HEADERS` kullanın. Dinamik token gerekiyorsa `client/otel-headers-helper.example.sh` dosyasını örneğin `/usr/local/bin/claude-otel-headers.sh` olarak kurun ve managed settings dosyasına `"otelHeadersHelper": "/usr/local/bin/claude-otel-headers.sh"` satırını ekleyin. Şablon bu satırı içermez; betik token'ı `CLAUDE_OTEL_TOKEN` veya `/etc/claude-code/otel-token` üzerinden okur ve geçerli bir JSON nesnesi döndürür. mTLS de desteklenir.
-4. **Doğrulama:** Claude Code içinde `/status` komutunu çalıştırın ve Telemetry satırını kontrol edin. Sorun gidermek için `claude --debug-file <dosya>` kullanın.
+4. **Doğrulama:** Self-hosted Collector kullanıyorsanız Claude Code içindeki `/status` komutunda Telemetry satırı görünmeyebilir; bu satır yalnızca Enterprise Admin Console'dan gelen collector oturumlarında görünür. Kayıtların Collector ve SIEM'e ulaştığını doğrulayın; sorun gidermek için `claude --debug-file <dosya>` çıktısındaki `[3P telemetry]` hatalarına bakın.
 
 > **Not:** Collector'ın syslog exporter'ı RFC5424 alanlarını log attribute'larından okur. `transform/syslog` işlemcisi olmadan syslog mesajları boş gider. Aynı işlemci resource attribute'larını log attribute'larına kopyalar; böylece `log.source` gibi kaynak etiketleri de mesaja girer.
 
@@ -106,8 +106,8 @@ Tüm alanlar ve olaylar için resmi dokümantasyona bakın: [Monitoring](https:/
 |---|---|
 | Uzaktan betik çalıştırma | `tool_result`, `tool_name=Bash`, `tool_parameters` içinde `curl … \| sh` |
 | İzin denetimlerinin kapatılması | `permission_mode_changed`, `to_mode=bypassPermissions` |
-| Prompt'ta sır sızıntısı | `user_prompt`, `prompt` içinde anahtar veya private key kalıbı |
-| Onaysız MCP sunucusu | `mcp_server_connection`, `status=connected`, sunucu izinli listede yok |
+| Prompt'ta sır sızıntısı | `user_prompt`, `prompt` veya `prompt_text` içinde anahtar veya private key kalıbı |
+| Onaysız MCP sunucusu | `mcp_server_connection`, `status=connected`, `server_name` (`OTEL_LOG_TOOL_DETAILS=1`) izinli listede yok |
 | Tekrarlanan reddedilmeler | Aynı oturumda kısa sürede çok sayıda `tool_decision decision=reject` |
 | Maliyet anomalisi | Kullanıcı başına günlük `cost_usd` toplamı eşiği aşıyor |
 
