@@ -6,6 +6,8 @@
 
 Bu repo, Claude Code kullanımını (prompt'lar, model yanıtları, araç ve komut çağrıları, maliyet, hatalar) SIEM'e aktaran bir referans entegrasyondur. Ürünün **yerleşik OpenTelemetry desteği** ve standart **OpenTelemetry Collector** üzerine kuruludur.
 
+![Çalışma Şeması](assets/calisma-semasi.svg)
+
 ```
 Claude Code ──OTLP──► OpenTelemetry Collector ──► SIEM
 (managed settings)    ├─ isteğe bağlı maskeleme    (syslog RFC5424, HTTP event collector,

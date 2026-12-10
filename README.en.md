@@ -6,6 +6,8 @@
 
 A reference integration that forwards Claude Code activity (prompts, model responses, tool and command calls, cost, errors) to a SIEM. It is built on Claude Code's **built-in OpenTelemetry support** and the standard **OpenTelemetry Collector**.
 
+![Workflow Diagram](assets/workflow-diagram.svg)
+
 ```
 Claude Code ──OTLP──► OpenTelemetry Collector ──► SIEM
 (managed settings)    ├─ optional masking          (syslog RFC5424, HTTP event collector,
